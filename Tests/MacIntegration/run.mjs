@@ -29,13 +29,23 @@ const active=(s,p)=>s.active&&s.front===p.pid;
 const fixtureFront=async(p,index=0)=>{
   await p.ask('front',{index});
   await until(()=>state(p),s=>active(s,p)&&s.key===index,'could not arrange initial fixture focus');
+  await sleep(130);
+  check((await front()).pid===p.pid&&active(await state(p),p),'fixture setup focus changed');
 };
 const select=id=>probe.ask('select',{id});
 async function observeSelection(p,id,index){
   const start=performance.now();
   const reply=await select(id);
-  check(reply.ok,'switcher could not confirm destination');
+  check(reply.ok,'switcher refused target '+(index??'app')+': '+reply.reason);
   check(reply.front===p.pid,'switcher confirmed wrong foreground PID');
+  // The destination processes activation callbacks on its own event loop.
+  // Never retry the action. The OS foreground owner must stay correct, even
+  // while waiting for that independent event loop to see the notification.
+  await until(async()=>{
+    const s=await state(p);
+    check((await front()).pid===p.pid,'foreground PID changed after receipt');
+    return s;
+  },s=>active(s,p),'fixture activation notification did not converge',550);
   for(let n=0;n<2;n++){
     if(n)await sleep(95);
     const s=await state(p);
@@ -70,16 +80,28 @@ async function apps(){
       check(targets.every(t=>!t.windows.length),'unexpected window inventory without Accessibility');
       return 'Untrusted probe exposed apps only';
     });
-    await scenario('AX · duplicate titles, restore, stale identity',false,async()=>{
+    let ids;
+    const renamed=await scenario('AX · duplicate titles and window switching',false,async()=>{
       if(!caps.ax)unsupported('Probe lacks Accessibility. No permission request made');
       await fixtureFront(editor);
       const fresh=await until(scan,rows=>entry(editor,rows)?.windows.length===3,'fixture AX windows missing');
-      const ids=[0,1,2].map(i=>entry(editor,fresh).windows.find(w=>w.title==='Editor-'+i)?.id);
+      ids=[0,1,2].map(i=>entry(editor,fresh).windows.find(w=>w.title==='Editor-'+i)?.id);
       check(ids.every(Boolean)&&new Set(ids).size===3,'distinct AX identifiers missing');
       for(const index of [1,2])await editor.ask('rename',{index});
       await until(()=>state(editor),s=>s.renamed[1]&&s.renamed[2],'fixture itself did not rename both windows');
       await until(scan,rows=>ids.slice(1).every(id=>entry(editor,rows)?.windows.some(w=>
         w.id===id&&w.title==='Untitled')),'rename alone lost AX identity');
+      await fixtureFront(notes);
+      const samples=[];
+      for(let i=0;i<20;i++){
+        const index=i%2?1:2;
+        samples.push(await observeSelection(editor,ids[index],index));
+      }
+      return timings(samples);
+    });
+    await scenario('AX · minimized window restoration',false,async()=>{
+      if(!caps.ax)unsupported('no pre-existing Accessibility access');
+      if(!renamed)unknown('no established duplicate-title pair');
       // Do not rescan while the Dock is animating a window out of the AX list.
       await fixtureFront(editor,2);
       await editor.ask('minimize',{index:2});
@@ -93,18 +115,21 @@ async function apps(){
         check(w.minimized===(i===2),'AX minimized flag disagrees at index '+i);
       }
       await fixtureFront(notes);
-      const samples=[];
-      for(let i=0;i<20;i++){
-        const index=i%2?1:2;
-        samples.push(await observeSelection(editor,ids[index],index));
-      }
+      const elapsed=await observeSelection(editor,ids[2],2);
+      return 'Verified exact restored window from another app in '+Math.round(elapsed)+' ms';
+    });
+    await scenario('AX · closed window rejection',false,async()=>{
+      if(!caps.ax)unsupported('no pre-existing Accessibility access');
+      if(!renamed)unknown('no established duplicate-title pair');
+      await fixtureFront(editor,1);
+      check(entry(editor,await scan())?.windows.some(w=>w.id===ids[2]),'target missing before fixture close');
       await editor.ask('close',{index:2});
       await fixtureFront(notes);
       // Keep the old registry. This must revalidate membership before activation.
       const stale=await select(ids[2]);
       await sleep(180);
       check(!stale.ok&&active(await state(notes),notes),'closed window substituted or confirmed');
-      return timings(samples)+', closed window rejected';
+      return 'Closed target rejected while a same-title sibling remained open';
     });
   }
   return true;
@@ -237,7 +262,7 @@ async function desktopCases(){
       if(!caps.capture||!caps.post)unsupported('requires both capture and event posting');
       if(!clicked)unknown('rail unavailable');
       const result=await probe.ask('ocr',{pid:rail.pid,openChrome:true});
-      if(!result.sent)unknown('no safely attributable Chrome label on the rail');
+      if(!result.sent)unknown(result.chrome?'label found but pointer ownership unconfirmed':'Chrome label not recognized');
       await until(panel,r=>r.anchored&&r.width>64,'OCR-directed click did not expand the rail');
       return 'Vision identified the Chrome label on the demo rail and a single pointer click expanded it';
     });

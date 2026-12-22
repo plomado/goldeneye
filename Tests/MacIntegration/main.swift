@@ -137,14 +137,19 @@ func click(_ pid:Int32,_ id:CGWindowID,_ point:CGPoint) -> Bool {
         let text = words.compactMap{$0.topCandidates(1).first?.string.lowercased()}.joined(separator:" ")
         let allowed = ["search","recents","watch","guide","t21","t22","active","selected","quick switch","w12"]
         var sent = false
+        let chrome = words.first { observation in
+            observation.topCandidates(3).contains { candidate in
+                candidate.string.lowercased().split(whereSeparator:{!$0.isLetter}).contains("chrome")
+            }
+        }
         if openChrome, rect.width == 64, CGPreflightPostEventAccess(), demo(pid),
-           let word = words.first(where: { $0.topCandidates(1).first?.string.lowercased() == "chrome" }),
+           let word = chrome,
            panels(pid).contains(where:{$0.0 == id && $0.1 == rect}) {
             let box = word.boundingBox
             let target = CGPoint(x:rect.minX + rect.width * box.midX, y:rect.maxY - rect.height * box.midY)
             if rect.contains(target) { sent = click(pid,id,target) }
         }
-        return ["available":true,"matched":allowed.filter{text.contains($0)},"sent":sent]
+        return ["available":true,"matched":allowed.filter{text.contains($0)},"chrome":chrome != nil,"sent":sent]
     } catch {return ["available":false]}
 }
 
@@ -200,7 +205,11 @@ func dispatch(_ m:JSON) {
         let id = m["id"] as? String ?? ""
         DispatchQueue.global(qos:.userInitiated).async {
             let result = desktop.select(id,origin:origin)
-            DispatchQueue.main.async {reply(["ok":result.0,"front":front()])}
+            // Only expose a known failure category, never a title from the success message.
+            let reason = ["Could not restore","Focus not confirmed","Activation refused","Another app took focus",
+                          "Target closed","Window closed","App closed","Window access revoked","Accessibility access"]
+                .first(where:{result.1.hasPrefix($0)}) ?? "other"
+            DispatchQueue.main.async {reply(["ok":result.0,"front":front(),"reason":reason])}
         }
     case "listen": reply(["ok":links.start()])
     case "profiles": reply(["profiles":links.profiles])

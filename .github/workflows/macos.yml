@@ -3,48 +3,147 @@ on:
   workflow_dispatch:
     inputs:
       run_ui:
-        description: Launch the synthetic WebKit layout check (requires a GUI session)
-        required: false
+        description: Require a synthetic WebKit launch check on the mounted app
         type: boolean
+        required: false
         default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: goldeneye-candidate
+  cancel-in-progress: false
+
 jobs:
-  mac:
+  candidate:
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 15
+    env:
+      RUN_UI: ${{ inputs.run_ui }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Record the toolchain
+
+      - name: Identify source and candidate
+        shell: bash
         run: |
-          sw_vers
-          uname -m
-          xcodebuild -version
-          xcrun swiftc --version
-          xcrun --sdk macosx --show-sdk-version
-          node --version
-      - name: Run synthetic tests including native messaging transport
-        run: bash Scripts/test.sh
-      - name: Build, sign locally and verify disk image
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
+          build="$(plutil -extract CFBundleVersion raw -o - Info.plist)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$build" =~ ^[0-9]+$ ]]
+          arch="$(uname -m)"
+          test "$arch" = arm64
+          name="GoldenEye-$version-b$build-$arch-run$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "CANDIDATE=$name" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+          # Fail if the checkout already contains an output directory.
+          mkdir dist
+          {
+            echo "Candidate $name"
+            echo "Source $GITHUB_SHA"
+            echo "Target macOS $(plutil -extract LSMinimumSystemVersion raw -o - Info.plist) or later"
+            echo "Chrome link $(plutil -extract version raw -o - Chrome/manifest.json)"
+            echo "Run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+            echo "Platform $arch"
+            sw_vers
+            xcodebuild -version
+            xcrun swiftc --version
+            xcrun --sdk macosx --show-sdk-version
+            node --version
+          } | tee dist/BUILD.txt
+
+      - name: Run offline tests and require native relay round trip
+        timeout-minutes: 4
+        shell: bash
         run: |
-          bash Scripts/dmg.sh
-          codesign --verify --deep --strict --verbose=2 build/GoldenEye.app
-          cd build
-          shasum -a 256 GoldenEye.dmg > GoldenEye.dmg.sha256
-      - name: Save workflow artifact
+          set -euo pipefail
+          bash Scripts/test.sh | tee "$RUNNER_TEMP/goldeneye-tests.log"
+          grep -Fxq 'PASS socket relay round trip' "$RUNNER_TEMP/goldeneye-tests.log"
+          echo 'Offline suite and native relay round trip passed' >> dist/BUILD.txt
+
+      - name: Build once, ad hoc sign and verify the disk image
+        run: bash Scripts/dmg.sh
+
+      - name: Inspect the actual package and run any requested GUI check
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount="$(mktemp -d "$RUNNER_TEMP/goldeneye.XXXXXX")"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" build/GoldenEye.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/GoldenEye.app"
+          exe="$app/Contents/MacOS/GoldenEye"
+          helper="$app/Contents/Helpers/ChromeLink"
+          test -x "$exe"
+          test -x "$helper"
+          codesign --verify --deep --strict "$app"
+          codesign --verify --strict "$helper"
+          lipo "$exe" -verify_arch arm64
+          lipo "$helper" -verify_arch arm64
+          cmp Info.plist "$app/Contents/Info.plist"
+          cmp README.md "$mount/README.md"
+          cmp VERIFY.md "$mount/VERIFY.md"
+          diff -r Rail "$app/Contents/Resources/Rail"
+          diff -r Chrome "$mount/Chrome"
+          cmp Scripts/register-chrome.sh "$mount/Scripts/register-chrome.sh"
+          cmp Scripts/extension-id "$mount/Scripts/extension-id"
+          echo 'DMG and packaged signatures verified. Ad hoc only. No notarization.' >> dist/BUILD.txt
+          ui='Skipped'
+          if [[ "$RUN_UI" == true ]]; then
+            "$exe" --check-ui
+            ui='Passed'
+          fi
+          echo "Synthetic WebKit check $ui" >> dist/BUILD.txt
+          echo "Live Mac switching not tested by this workflow" >> dist/BUILD.txt
+          echo "UI_RESULT=$ui" >> "$GITHUB_ENV"
+          hdiutil detach "$mount"
+          trap - EXIT
+
+      - name: Record the exact package and prepare review notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv build/GoldenEye.dmg "dist/$CANDIDATE.dmg"
+          cd dist
+          shasum -a 256 "$CANDIDATE.dmg" > "$CANDIDATE.dmg.sha256"
+          shasum -a 256 -c "$CANDIDATE.dmg.sha256"
+          cat "$CANDIDATE.dmg.sha256" >> BUILD.txt
+          {
+            echo "## GoldenEye $VERSION · build $BUILD · Apple Silicon"
+            echo
+            echo "Development candidate · ad hoc signed · no notarization"
+            echo
+            echo "- Changes and issue links — [fill in]"
+            echo "- Source — [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)"
+            echo "- Workflow — $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+            echo "- Offline suite, relay, DMG and packaged signature checks — passed"
+            echo "- Synthetic WebKit check — $UI_RESULT"
+            echo "- Real Mac, Chrome and display configuration — [fill in]"
+            echo "- Launch, navigation, switching, recovery and desktop checks — [record each result and any skips]"
+            echo "- Known limitations and permissions changed — [fill in]"
+            echo "- Previous known-good build or removal steps — [fill in]"
+            echo "- SHA-256 — $(cut -d ' ' -f1 "$CANDIDATE.dmg.sha256")"
+          } > NOTES.md
+          cat NOTES.md >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "[Release checklist for this revision]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/RELEASING.md)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save a development candidate only
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
-          name: GoldenEye-development-${{ runner.arch }}
+          name: ${{ env.CANDIDATE }}
           path: |
-            build/GoldenEye.dmg
-            build/GoldenEye.dmg.sha256
+            dist/*.dmg
+            dist/*.dmg.sha256
+            dist/BUILD.txt
+            dist/NOTES.md
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
           compression-level: 0
-      - name: Optional WebKit layout check with fixtures only
-        if: inputs.run_ui
-        run: build/GoldenEye.app/Contents/MacOS/GoldenEye --check-ui

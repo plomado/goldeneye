@@ -2,7 +2,7 @@
 
 A local right-edge switcher for Skydive, a screenshot-driven computer-control assistant. Skydive operates the visible controls and standard keyboard shortcuts. It needs no GoldenEye API. The Swift host reads macOS information, and an optional Chrome link supplies individual tabs.
 
-**Source preview 0.2.0.** The native build has not been compiled or run on a Mac. No DMG or signed release is included. See [verification](VERIFY.md) for executed checks, untested behavior and a Mac acceptance plan.
+**Development builds** · Use the [build history](https://github.com/plomado/goldeneye/actions/workflows/macos.yml) for individual build results and [GitHub Releases](https://github.com/plomado/goldeneye/releases) for published versions. A successful package build does not establish live switching. See [verification](VERIFY.md) for the test plan and [RELEASING.md](RELEASING.md) for approval and rollback.
 
 ## Try the synthetic desktop
 
@@ -38,11 +38,9 @@ Quit GoldenEye from its menu bar eye before changing modes. To start live mode, 
 
 To build the DMG, run `bash Scripts/dmg.sh`. This rebuilds the app, ad hoc signs the helper and app, verifies their signatures and stages the Chrome folder, registration script and documentation. It then runs `hdiutil create` and `hdiutil verify` for `build/GoldenEye.dmg`. A successful image check tests the container only. The app is intended for local development. There is no Developer ID signing or notarization. Distribution requires a separate signing and notarization workflow. Rebuilding or moving an ad hoc signed app may require regranting access.
 
-## Optional cloud build
+## Cloud candidates
 
-The manual workflow in `.github/workflows/macos.yml` builds a development DMG. See the [Actions history](https://github.com/plomado/goldeneye/actions/workflows/macos.yml) for build status. For a hosted build with your authorization, put the **contents** of the extracted GoldenEye folder, including the hidden .github folder, at the root of a GitHub repository on its default branch. Open **Actions → GoldenEye Mac build → Run workflow**. The macos-15 job uses preinstalled tools, checks the portable suite including the socket round trip, builds and ad hoc signs the app, and verifies the DMG container. The artifact contains the development image and its SHA-256 file. Download and extract it, then run `shasum -a 256 -c GoldenEye.dmg.sha256` in that folder. Check the log for the actual runner CPU. There is no cross-compilation or notarization.
-
-The optional UI checkbox launches only the synthetic fixture check after artifact upload. It can fail on runners without a usable GUI. A successful artifact upload alone says nothing about the UI or live switching. The job never registers a Chrome host, installs the app or requests window access. Running the workflow sends the repository and build artifacts to GitHub. The initial verification record covers offline source preparation only.
+A release owner can start **Actions → GoldenEye Mac build → Run workflow** on main after approval. The workflow packages an Apple Silicon development candidate and checks the mounted bundle. It produces a versioned image, SHA-256 file, build record and draft notes. The optional WebKit check requires a GUI. Live switching is a separate acceptance step. See the [release checklist](https://github.com/plomado/goldeneye/blob/main/RELEASING.md). Never upload private work or signing secrets in build artifacts.
 
 ## Permissions and coverage
 

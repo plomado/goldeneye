@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: goldeneye-candidate
@@ -15,6 +16,8 @@ jobs:
   candidate:
     if: github.ref == 'refs/heads/main'
     outputs:
+      archive_id: ${{ steps.upload.outputs.artifact-id }}
+      archive_digest: ${{ steps.upload.outputs.artifact-digest }}
       artifact: ${{ steps.record.outputs.artifact }}
       tag: ${{ steps.record.outputs.tag }}
       digest: ${{ steps.record.outputs.digest }}
@@ -166,13 +169,25 @@ jobs:
           retention-days: 14
           compression-level: 0
 
-      - name: Download the artifact from this run
+      - name: Download the immutable archive by ID and verify before extraction
         id: download
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ${{ env.CANDIDATE }}
-          path: ${{ runner.temp }}/returned
-          digest-mismatch: error
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ steps.upload.outputs.artifact-id }}
+          SHA256: ${{ steps.upload.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          [[ "$ID" =~ ^[0-9]+$ && "$SHA256" =~ ^[a-f0-9]{64}$ ]]
+          zip="$RUNNER_TEMP/candidate.zip"
+          for delay in 0 2 4 8 16; do
+            sleep "$delay"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ID/zip" > "$zip"; then
+              break
+            fi
+          done
+          echo "$SHA256  $zip" | shasum -a 256 -c -
+          unzip -q "$zip" -d "$RUNNER_TEMP/returned"
 
       - name: Compare all returned bytes and recheck the DMG checksum
         id: compare
@@ -220,18 +235,32 @@ jobs:
     timeout-minutes: 8
     permissions:
       contents: write
+      actions: read
     env:
       NAME: ${{ needs.candidate.outputs.artifact }}
       TAG: ${{ needs.candidate.outputs.tag }}
       EXPECTED: ${{ needs.candidate.outputs.digest }}
     steps:
       # No source checkout or execution of package contents in this job.
-      - name: Fetch the exact candidate
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ${{ needs.candidate.outputs.artifact }}
-          path: candidate
-          digest-mismatch: error
+      - name: Download the immutable archive by ID and verify before extraction
+        id: download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ needs.candidate.outputs.archive_id }}
+          SHA256: ${{ needs.candidate.outputs.archive_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$ID" =~ ^[0-9]+$ && "$SHA256" =~ ^[a-f0-9]{64}$ ]]
+          zip="$RUNNER_TEMP/candidate.zip"
+          for delay in 0 2 4 8 16; do
+            sleep "$delay"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ID/zip" > "$zip"; then
+              break
+            fi
+          done
+          echo "$SHA256  $zip" | shasum -a 256 -c -
+          unzip -q "$zip" -d candidate
 
       - name: Require the original digest and four expected files
         shell: bash

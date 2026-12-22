@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "GoldenEye \u00b7 Chrome link",
+  "version": "1.1.0",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzI1fPYzj8+11gmRlsJbS3OeYMu6n8jRnf25bn73uepf20N5FvFsKWe6HJZ3VQG1CW29qXwLNtaLqnE+FJBhTBeYx4C5eb7YM/BSjXqoNOetYMfbduQbsBBghHwDmJY+5LWksDtqPZ57VLpECfCKJ4pIg9u0IIhPNxQ11t/KUBOu/Jkcnw9r/XycZ5dyKw6SwICsDnLc6it/PFTPo2OenaNKbn/J/zfetvForCxZ7+BqH3blfYmOZFaWeHTqckUV4VK5AjUl3fBFGTvrCN5AprtstrJJs54iqoM5AVxQoN5gwMASnU5E34TGmst8woKHKv+iwS36D9IMfDlnv8Hl+dQIDAQAB",
+  "incognito": "not_allowed",
+  "permissions": [
+    "tabs",
+    "nativeMessaging",
+    "storage",
+    "scripting",
+    "alarms"
+  ],
+  "optional_host_permissions": [
+    "https://chatgpt.com/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  }
+}

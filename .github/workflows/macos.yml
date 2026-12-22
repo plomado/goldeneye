@@ -1,0 +1,50 @@
+name: GoldenEye Mac build
+on:
+  workflow_dispatch:
+    inputs:
+      run_ui:
+        description: Launch the synthetic WebKit layout check (requires a GUI session)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - name: Record the toolchain
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcrun swiftc --version
+          xcrun --sdk macosx --show-sdk-version
+          node --version
+      - name: Run synthetic tests including native messaging transport
+        run: bash Scripts/test.sh
+      - name: Build, sign locally and verify disk image
+        run: |
+          bash Scripts/dmg.sh
+          codesign --verify --deep --strict --verbose=2 build/GoldenEye.app
+          cd build
+          shasum -a 256 GoldenEye.dmg > GoldenEye.dmg.sha256
+      - name: Save workflow artifact
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: GoldenEye-development-${{ runner.arch }}
+          path: |
+            build/GoldenEye.dmg
+            build/GoldenEye.dmg.sha256
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Optional WebKit layout check with fixtures only
+        if: inputs.run_ui
+        run: build/GoldenEye.app/Contents/MacOS/GoldenEye --check-ui

@@ -150,6 +150,7 @@ final class Desktop {
         let app = owner.app
         let root = AXUIElementCreateApplication(app.processIdentifier)
         let window = owner.windows.first { $0.id == id }
+        var restoring = false
         if let w = window {
             guard AXIsProcessTrusted() else { return (false,"Window access revoked. Check Accessibility.") }
             AXUIElementSetMessagingTimeout(root,0.25)
@@ -159,6 +160,7 @@ final class Desktop {
             if get(w.element,kAXMinimizedAttribute) as? Bool == true {
                 guard AXUIElementSetAttributeValue(w.element,kAXMinimizedAttribute as CFString,kCFBooleanFalse) == .success
                 else { return (false,"Could not restore \(w.code).") }
+                restoring = true
             }
         }
         let requested = DispatchQueue.main.sync { () -> Bool in
@@ -173,6 +175,7 @@ final class Desktop {
         let deadline = ProcessInfo.processInfo.systemUptime + 1.8
         var raised = false
         var stable = false
+        var waitingForRestore = false
         while ProcessInfo.processInfo.systemUptime < deadline {
             if app.isTerminated { return (false,"App closed.") }
             let front = NSWorkspace.shared.frontmostApplication
@@ -182,20 +185,33 @@ final class Desktop {
                 }
                 guard AXIsProcessTrusted() else {return (false,"Accessibility access was revoked.")}
                 if !raised {
-                    guard belongs(w,to:app,root:root) else {return (false,"Window closed during activation.")}
+                    // A Dock restore can acknowledge the write before the window
+                    // reappears in AXWindows. Poll only the original element,
+                    // inside the existing deadline, without repeating the write.
+                    let member = belongs(w,to:app,root:root)
+                    if restoring && (!member || (get(w.element,kAXMinimizedAttribute) as? Bool) != false) {
+                        waitingForRestore = true
+                        Thread.sleep(forTimeInterval:0.045)
+                        continue
+                    }
+                    guard member else {return (false,"Window closed during activation.")}
+                    guard NSWorkspace.shared.frontmostApplication?.isEqual(app) == true,
+                          app.isActive, !app.isTerminated else {return (false,"Another app took focus.")}
                     if !focused(root,w.element) {raise(w,root:root)}
                     raised = true
                 }
-                let reached = focused(root,w.element) && (get(w.element,kAXMinimizedAttribute) as? Bool != true)
+                let minimized = get(w.element,kAXMinimizedAttribute) as? Bool
+                let reached = focused(root,w.element) && (restoring ? minimized == false : minimized != true)
                 if reached && stable {
                     let title = get(w.element,kAXTitleAttribute) as? String ?? "Untitled"
-                    guard focused(root,w.element), !app.isTerminated,
+                    guard (!restoring || belongs(w,to:app,root:root)),
+                          focused(root,w.element), !app.isTerminated,
                           NSWorkspace.shared.frontmostApplication?.isEqual(app) == true
                     else {return (false,"Window focus changed.")}
                     return (true,"Verified · \(app.localizedName ?? "Application") · \(w.code) · \(title.prefix(70))")
                 }
                 stable = reached
-            } else if raised || (front != nil && front?.isEqual(origin) != true && front?.isEqual(app) != true) {
+            } else if raised || waitingForRestore || (front != nil && front?.isEqual(origin) != true && front?.isEqual(app) != true) {
                 return (false,"Another app took focus. Check before retrying.")
             }
             Thread.sleep(forTimeInterval:0.045)

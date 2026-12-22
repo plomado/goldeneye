@@ -137,9 +137,21 @@ func click(_ pid:Int32,_ id:CGWindowID,_ point:CGPoint) -> Bool {
         let text = words.compactMap{$0.topCandidates(1).first?.string.lowercased()}.joined(separator:" ")
         let allowed = ["search","recents","watch","guide","t21","t22","active","selected","quick switch","w12"]
         var sent = false
-        let chrome = words.first { observation in
+        var chrome = words.first { observation in
             observation.topCandidates(3).contains { candidate in
                 candidate.string.lowercased().split(whereSeparator:{!$0.isLetter}).contains("chrome")
+            }
+        }
+        // The 64-point rail can wrap a word at any character. Join only
+        // contiguous lines whose letters spell the complete target label.
+        if chrome == nil && openChrome {
+            let ordered = words.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+            for (a,b) in zip(ordered,ordered.dropFirst()) {
+                let dy = (a.boundingBox.midY - b.boundingBox.midY) * rect.height
+                guard dy > 0, dy < 22 else {continue}
+                let top = a.topCandidates(1).first?.string.lowercased() ?? ""
+                let bottom = b.topCandidates(1).first?.string.lowercased() ?? ""
+                if !top.isEmpty && !bottom.isEmpty && top+bottom == "chrome" {chrome = a; break}
             }
         }
         if openChrome, rect.width == 64, CGPreflightPostEventAccess(), demo(pid),
@@ -207,7 +219,8 @@ func dispatch(_ m:JSON) {
             let result = desktop.select(id,origin:origin)
             // Only expose a known failure category, never a title from the success message.
             let reason = ["Could not restore","Focus not confirmed","Activation refused","Another app took focus",
-                          "Target closed","Window closed","App closed","Window access revoked","Accessibility access"]
+                          "Target closed","Window closed or unreachable","Window closed during activation",
+                          "Window focus changed","App closed","Window access revoked","Accessibility access"]
                 .first(where:{result.1.hasPrefix($0)}) ?? "other"
             DispatchQueue.main.async {reply(["ok":result.0,"front":front(),"reason":reason])}
         }

@@ -1,14 +1,30 @@
-# GoldenEye verification and test plan
+# GoldenEye verification
 
-## Current candidate
+## Evidence for a specific candidate
 
-See the BUILD.txt and checksum beside the DMG for that exact candidate. Release notes record live Mac checks. The following records are historical.
+The [Mac build](https://github.com/plomado/goldeneye/actions/workflows/macos.yml) records its source revision, run attempt, tools, results and checksum. Only a successful candidate job qualifies. BUILD.txt and NOTES.md describe checks before upload. The linked job summary includes the subsequent download and comparison. A missing, failed, cancelled or skipped result provides no pass.
 
-## 0.2.0 build 3 · First hosted Mac build
+## Automated coverage and gaps
+
+| Area | What the workflow checks | What remains unverified |
+| --- | --- | --- |
+| Navigation | Fixture tree, breadcrumbs, search scope, W18 → W31/T32 → W18, Watch, Recents and stale targets. | Actual Skydive recognition, click accuracy and time to verified focus. |
+| Rendering | The packaged app’s WebKit fixture checks the eye, 64-point rail, nested columns, selected border, keyboard focus, scrollbar and paging through 240 cards. Some width checks depend on runner screen size. | Real work, scaling across displays, high contrast, VoiceOver and live scrolling performance. |
+| Switching | Simulated window and tab routes, duplicate titles, disconnected profiles and stale selection. The native socket relay uses a synthetic peer. | Accessibility grants, real window focus, Chrome registration, linked profiles, tab switching, Watch capture and ChatGPT access on a live browser. |
+| Desktop | C geometry tests and mocked shortcut handling. | Multi-display placement, Spaces, full-screen apps, Stage Manager, shortcut registration, conflicts and persistence. |
+| Distribution | Apple Silicon build, ad hoc signatures, read-only image checks and artifact round trip. | Developer ID, notarization, Gatekeeper, Intel and other macOS versions. |
+
+The automated `--check-ui` mode skips live desktop enumeration, global shortcut registration and the Chrome listener. It exits on the fixture result, with a 45-second application timeout. See [RELEASING.md](RELEASING.md) for failure handling. These gaps describe future automation work and require no manual acceptance step.
+
+## Historical results
+
+These entries apply only to the versions and environments listed below. They provide no evidence for a new workflow or candidate.
+
+### 0.2.0 build 3 · First hosted Mac build
 
 [Run 1](https://github.com/plomado/goldeneye/actions/runs/51144696957) built source 26e969e on macOS 15.8.3 arm64 with Xcode 16.4. The 52 Node tests and native relay round trip passed. The app passed ad hoc signature verification, and hdiutil verified the disk image. The optional WebKit check was skipped. Live switching was unverified. The app was not notarized. This run predates the mounted-image checks.
 
-## 0.2.0 · Earlier Linux workspace checks
+### 0.2.0 · Earlier Linux workspace checks
 
 Linux x86-64, Node 24.24.0 and GCC. Run `bash Scripts/test.sh` from the extracted source. The portable suite uses no real user data or live browser profile.
 
@@ -23,24 +39,6 @@ Linux x86-64, Node 24.24.0 and GCC. Run `bash Scripts/test.sh` from the extracte
 | C helpers | GCC compiled the shared channel and relay. The test checked a wrong extension origin, 14 panel geometry cases plus a left display with a negative origin, a pipe message and oversized length refusal. AF_UNIX socket creation returned EPERM in this sandbox. The end-to-end socket relay test was skipped. It remains in the test script and is required on a Mac. |
 | Packaging | Source ZIP only. The plist, manifest and workflow were checked as data. The packaging scripts, native binaries, WebKit checks and GitHub workflow were not run in that Linux workspace. |
 | Unavailable here | No Swift compiler, Xcode, AppKit, macOS SDK or hdiutil. The local Chromium launcher had no executable, the isolated cloud browser could not reach the preview server and there was no usable local display. No Mac build, DMG, WebKit rendering, registration, permission, live switching, monitor, Space, full-screen, Stage Manager or global-shortcut test has passed here. |
-
-## Native fixture check
-
-After a Mac build, quit any running copy and use `build/GoldenEye.app/Contents/MacOS/GoldenEye --check-ui` from an interactive GUI session. This mode skips global hotkey registration, live desktop enumeration and the Chrome listener. It opens the demo, runs the WebKit checks, prints PASS or FAIL and exits. A 45-second timeout is a failure. Test the keyboard path separately in a normal demo run. Check all four choices, relaunch persistence, a conflicting preset on an already configured test system, system Spotlight unaffected, and the clickable Search fallback. Check opening from hidden and restoring W18 after searching for T32. Verify that the active field receives the first keystroke, that F6 and Shift–F6 move between panes and that arrows and Return use the selected target. Check a branch change while results remain visible.
-
-## Mac acceptance
-
-Use an isolated Mac test account with throwaway documents and profiles. Do not test against private work. Record OS and SDK versions, CPU, Chrome version, display configuration and scale, separate-Spaces setting, Stage Manager, release commit, repetitions, observed screenshot and outcome for every case. Record a failed or unobservable focus change as unconfirmed.
-
-1. Use the exact GoldenEye.app copied from the verified candidate. Confirm the relay passed in the build record. In the directory containing that copy, run `open GoldenEye.app --args --demo`. Confirm the eye opens with the first click. Select Guide → Run fixture layout checks. This opt-in test uses the actual DOM and layout engine, verifies the eye, 64-point strip, right edge, Recents size, chat IDs, target label, text size, card borders, Selected label, search scope, return path, three columns and scroll indicators, and reports time to the third frame. Run it in the standalone demo too. No result from that button was obtained in Linux.
-2. Inspect normal and high-contrast rendering at 1× and 2×, compact and expanded reading widths and a short screen. Check labels and IDs without hover. Inspect Selected and Active separately, including a Working card. With W18 open, search for pottery, confirm the Personal W31/T32 path and use Clear. Confirm scrollbar visibility with macOS auto-hide enabled, test thumb dragging, More below, the visible range and the last page. Scroll W18 quickly, reverse direction, press Home and End, use arrows, Return, slash, Escape and Tab. Check focus, announcements and button names with VoiceOver. Ensure refresh preserves scroll and keyboard focus. Run the same tasks from screenshots only and count clicks, wrong selections and recovery attempts.
-3. With a running demo, use the menu to move the rail from a main display to a second display on the left and above. Test scaled resolution, Dock at right, menu bar auto-hide and disconnect/reconnect. Confirm bounds stay on the chosen usable frame. Check that hidden stays hidden. The panel intentionally occupies only one display.
-4. Test two desktop Spaces, different Spaces on different monitors and already-configured shared versus separate display Spaces where available. Try Mission Control and Stage Manager. Test a normal app, native full-screen TextEdit, full-screen Chrome, Split View, and an exclusive presentation app. Record whether the handle is visible, receives the first click, stays anchored and avoids stealing typing focus. Test both directions across Spaces. A successful geometry test is no evidence of actual visibility.
-5. Quit demo. Start live with `open GoldenEye.app` from the same directory. Before granting AX, verify the missing-access message, app-only navigation and Watch fallback. Grant AX only to the test build. Use two synthetic documents with identical names in different folders. Verify window codes, minimize and restore only the target, rename a document and close an item after pinning. Verify focus via the foreground document, not just the result strip.
-6. Use the registration procedure in README only in the test account. Load two test Chrome profiles, name both, open three ordinary windows with duplicate titles on disposable pages, and put one in another Space. Test tabs with identical names, reorder, move between windows, navigate and disconnect. Confirm no new tabs and no changes in unrelated windows. Verify Chrome focus, W and T IDs, current tab and actual destination. Repeat while full-screen on either monitor. Check that denied access and stale entries cannot launch a substitute.
-7. While on a test target press Control–Option–Command–W twice. Confirm one matching pin, no picker, a readable receipt and preserved typing focus. Test immediately after opening a tab, switching profiles and moving Spaces. Use Control–Option–Command–G and –R. Confirm a failed switch does not enter Recents. Measure keypress-to-receipt and click-to-verified-focus over at least 20 switches per case. Report median, 95th percentile, misses and unconfirmed results. Do not assume zero latency.
-8. Leave optional ChatGPT access off for the baseline. If authorized for a disposable account, use only synthetic prompts. Check that excerpts are bounded, focus and progress are distinct, and absence of the signal yields no completion claim. Disable access and refresh. Verify old pin identity handling and quit to clear memory.
-9. Verify the original DMG against its SHA-256 file and inspect the read-only contents. Record the signing type and results for that same image. Never rebuild during release acceptance. Test helper registration from a stable copied path only. The registration must never point to an ejected image. Keep a separate report for any notarized distribution build.
 
 ## Regenerate the offline demo
 

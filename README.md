@@ -2,7 +2,7 @@
 
 A local right-edge switcher for Skydive, a screenshot-driven computer-control assistant. Skydive operates the visible controls and standard keyboard shortcuts. It needs no GoldenEye API. The Swift host reads macOS information, and an optional Chrome link supplies individual tabs.
 
-**Development builds** · Use the [build history](https://github.com/plomado/goldeneye/actions/workflows/macos.yml) for individual build results and [GitHub Releases](https://github.com/plomado/goldeneye/releases) for published versions. A successful package build does not establish live switching. See [verification](VERIFY.md) for the test plan and [RELEASING.md](RELEASING.md) for approval and rollback.
+**Development builds** · Use the [build history](https://github.com/plomado/goldeneye/actions/workflows/macos.yml) for individual build results and [GitHub Releases](https://github.com/plomado/goldeneye/releases) for published versions. A successful package build does not establish live switching. See [verification](VERIFY.md) for automated coverage and gaps and [RELEASING.md](RELEASING.md) for candidate criteria and rollback.
 
 ## Try the synthetic desktop
 
@@ -40,7 +40,7 @@ To build the DMG, run `bash Scripts/dmg.sh`. This rebuilds the app, ad hoc signs
 
 ## Cloud candidates
 
-A release owner can start **Actions → GoldenEye Mac build → Run workflow** on main after approval. The workflow packages an Apple Silicon development candidate and checks the mounted bundle. It produces a versioned image, SHA-256 file, build record and draft notes. The optional WebKit check requires a GUI. Live switching is a separate acceptance step. See the [release checklist](https://github.com/plomado/goldeneye/blob/main/RELEASING.md). Never upload private work or signing secrets in build artifacts.
+Start **Actions → GoldenEye Mac build → Run workflow** on main. The workflow automatically tests the Apple Silicon package, runs the mounted app’s synthetic WebKit checks and checks the uploaded files again after download. A missing GUI fails the run. The Actions summary reports outcomes and unverified behavior. The [release process](https://github.com/plomado/goldeneye/blob/main/RELEASING.md) requires no reviewer or manual verification. It produces development artifacts only.
 
 ## Permissions and coverage
 
@@ -103,7 +103,7 @@ A work label and focus are different. **Active** indicates observed foreground f
 
 One rail follows one selected display. It uses the visible frame, so a menu bar or a right-hand Dock can inset the usable edge. At 1440 points the 64-point rail takes 4.4% of the width. The first reading column adds 316 points, or 430 expanded. Each retained ancestor adds 250 points. When space runs out older columns drop away, keeping the nearest ancestors and breadcrumbs. The overlay covers other content and does not reserve desktop space.
 
-The floating panel requests all Spaces, full-screen auxiliary behavior and eligibility to join other applications. It repositions on screen and Space changes, with a fallback if the chosen display disappears. Apple only promises eligibility for some full-screen spaces. Stage Manager, Mission Control, separate display Spaces, system overlays, secure UI, exclusive full screen and activation policy can affect visibility and switching. There is no private Space manipulation. Verify on hardware using [VERIFY.md](VERIFY.md).
+The floating panel requests all Spaces, full-screen auxiliary behavior and eligibility to join other applications. It repositions on screen and Space changes, with a fallback if the chosen display disappears. Apple only promises eligibility for some full-screen spaces. Stage Manager, Mission Control, separate display Spaces, system overlays, secure UI, exclusive full screen and activation policy can affect visibility and switching. There is no private Space manipulation. These behaviors remain [outside automated coverage](VERIFY.md).
 
 Reference documentation for the implementation includes [Apple window collection behavior](https://developer.apple.com/documentation/appkit/nswindow/collectionbehavior-swift.struct/canjoinallapplications), [all Spaces](https://developer.apple.com/documentation/appkit/nswindow/collectionbehavior-swift.struct/canjoinallspaces), [AX focus](https://developer.apple.com/documentation/applicationservices/kaxfocusedwindowattribute), [AX raise](https://developer.apple.com/documentation/applicationservices/kaxraiseaction), [Chrome tabs](https://developer.chrome.com/docs/extensions/reference/api/tabs), [Chrome windows](https://developer.chrome.com/docs/extensions/reference/api/windows) and [Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging).
 

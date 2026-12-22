@@ -1,12 +1,6 @@
 name: GoldenEye Mac build
 on:
   workflow_dispatch:
-    inputs:
-      run_ui:
-        description: Require a synthetic WebKit launch check on the mounted app
-        type: boolean
-        required: false
-        default: false
 
 permissions:
   contents: read
@@ -20,15 +14,28 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 15
-    env:
-      RUN_UI: ${{ inputs.run_ui }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      - name: Declare coverage limits
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/coverage.md" <<'EOF'
+
+          ### Unverified by this run
+
+          - Real app and window focus, Accessibility permissions, Chrome registration and live tab or profile switching.
+          - Spaces, full-screen apps, Stage Manager, multiple monitors and global shortcut conflicts.
+          - VoiceOver, Skydive screenshot recognition, live latency and other OS or CPU configurations.
+          - Developer ID, notarization and Gatekeeper launch of a downloaded app, and any later release assets.
+          EOF
+
+      - id: checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Identify source and candidate
+        id: source
         shell: bash
         run: |
           set -euo pipefail
@@ -59,19 +66,28 @@ jobs:
             node --version
           } | tee dist/BUILD.txt
 
-      - name: Run offline tests and require native relay round trip
+      - name: Require the offline suite and native relay round trip
+        id: tests
         timeout-minutes: 4
         shell: bash
         run: |
           set -euo pipefail
           bash Scripts/test.sh | tee "$RUNNER_TEMP/goldeneye-tests.log"
-          grep -Fxq 'PASS socket relay round trip' "$RUNNER_TEMP/goldeneye-tests.log"
-          echo 'Offline suite and native relay round trip passed' >> dist/BUILD.txt
+          log="$RUNNER_TEMP/goldeneye-tests.log"
+          grep -Eq '^# tests [1-9][0-9]*$' "$log"
+          for result in fail cancelled skipped todo; do
+            grep -Fxq "# $result 0" "$log"
+          done
+          grep -Fxq 'PASS socket relay round trip' "$log"
+          grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$|^PASS ' "$log" >> dist/BUILD.txt
 
       - name: Build once, ad hoc sign and verify the disk image
+        id: build
         run: bash Scripts/dmg.sh
 
-      - name: Inspect the actual package and run any requested GUI check
+      - name: Inspect the mounted app and run mandatory WebKit fixtures
+        id: package
+        timeout-minutes: 3
         shell: bash
         run: |
           set -euo pipefail
@@ -95,18 +111,13 @@ jobs:
           cmp Scripts/register-chrome.sh "$mount/Scripts/register-chrome.sh"
           cmp Scripts/extension-id "$mount/Scripts/extension-id"
           echo 'DMG and packaged signatures verified. Ad hoc only. No notarization.' >> dist/BUILD.txt
-          ui='Skipped'
-          if [[ "$RUN_UI" == true ]]; then
-            "$exe" --check-ui
-            ui='Passed'
-          fi
-          echo "Synthetic WebKit check $ui" >> dist/BUILD.txt
-          echo "Live Mac switching not tested by this workflow" >> dist/BUILD.txt
-          echo "UI_RESULT=$ui" >> "$GITHUB_ENV"
+          "$exe" --check-ui | tee "$RUNNER_TEMP/goldeneye-ui.log"
+          grep -E '^PASS .* [1-9][0-9]* layout checks passed' "$RUNNER_TEMP/goldeneye-ui.log" >> dist/BUILD.txt
           hdiutil detach "$mount"
           trap - EXIT
 
-      - name: Record the exact package and prepare review notes
+      - name: Record the exact package and coverage
+        id: record
         shell: bash
         run: |
           set -euo pipefail
@@ -120,22 +131,17 @@ jobs:
             echo
             echo "Development candidate · ad hoc signed · no notarization"
             echo
-            echo "- Changes and issue links — [fill in]"
-            echo "- Source — [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)"
-            echo "- Workflow — $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-            echo "- Offline suite, relay, DMG and packaged signature checks — passed"
-            echo "- Synthetic WebKit check — $UI_RESULT"
-            echo "- Real Mac, Chrome and display configuration — [fill in]"
-            echo "- Launch, navigation, switching, recovery and desktop checks — [record each result and any skips]"
-            echo "- Known limitations and permissions changed — [fill in]"
-            echo "- Previous known-good build or removal steps — [fill in]"
+            echo "- [Source and changes]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) · $GITHUB_SHA"
+            echo "- [Run and final download result]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT)"
+            echo "- Passed before upload — offline tests, native relay, DMG structure, packaged files, arm64 architecture, ad hoc signatures and synthetic WebKit layout."
             echo "- SHA-256 — $(cut -d ' ' -f1 "$CANDIDATE.dmg.sha256")"
+            echo "- Only a successful run including the download comparison qualifies. A stored artifact alone is insufficient."
+            echo "- [Permissions and limitations]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md) · [Release policy and recovery]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/RELEASING.md)"
           } > NOTES.md
-          cat NOTES.md >> "$GITHUB_STEP_SUMMARY"
-          echo >> "$GITHUB_STEP_SUMMARY"
-          echo "[Release checklist for this revision]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/RELEASING.md)" >> "$GITHUB_STEP_SUMMARY"
+          tee -a BUILD.txt < "$RUNNER_TEMP/coverage.md" >> NOTES.md
 
-      - name: Save a development candidate only
+      - name: Store a development candidate
+        id: upload
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: ${{ env.CANDIDATE }}
@@ -147,3 +153,46 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+      - name: Download the artifact from this run
+        id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ env.CANDIDATE }}
+          path: ${{ runner.temp }}/returned
+          digest-mismatch: error
+
+      - name: Compare all returned bytes and recheck the DMG checksum
+        id: compare
+        shell: bash
+        run: |
+          set -euo pipefail
+          diff -r dist "$RUNNER_TEMP/returned"
+          cd "$RUNNER_TEMP/returned"
+          shasum -a 256 -c "$CANDIDATE.dmg.sha256"
+
+      - name: Report outcomes including failed and skipped steps
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Candidate checks · $GITHUB_SHA"
+            echo
+            echo "| Stage | Result |"
+            echo "| --- | --- |"
+            echo "| Checkout | ${{ steps.checkout.outcome }} |"
+            echo "| Source, version and platform | ${{ steps.source.outcome }} |"
+            echo "| Offline suite and relay | ${{ steps.tests.outcome }} |"
+            echo "| Build and image verification | ${{ steps.build.outcome }} |"
+            echo "| Mounted package and synthetic WebKit | ${{ steps.package.outcome }} |"
+            echo "| Checksum and build record | ${{ steps.record.outcome }} |"
+            echo "| Upload | ${{ steps.upload.outcome }} |"
+            echo "| Download and archive digest | ${{ steps.download.outcome }} |"
+            echo "| Byte comparison and checksum | ${{ steps.compare.outcome }} |"
+            echo
+            if [[ "${{ steps.record.outcome }}" == success ]]; then
+              cat dist/NOTES.md
+            else
+              cat "$RUNNER_TEMP/coverage.md"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,14 +1,14 @@
 # GoldenEye releases
 
-The [Mac build](https://github.com/plomado/goldeneye/actions/workflows/macos.yml) performs verification automatically. No reviewer, sign-off, hands-on Mac test or results form is required. Starting a build and publishing a release are separate decisions. This workflow can only produce development candidates.
+The [Mac build](https://github.com/plomado/goldeneye/actions/workflows/macos.yml) performs verification automatically. No reviewer, sign-off, hands-on Mac test or results form is required. A push to `main` starts checks. The final commit message controls whether the workflow also publishes a preview.
 
 ## Prepare a version
 
-Use a short branch and [pull request](.github/PULL_REQUEST_TEMPLATE.md) into `main`. For a release, update the marketing version and increment the build number in Info.plist. Use a patch for a fix, a minor version for a feature and a major version for a breaking change. Version the extension separately and document any native messaging compatibility changes.
+Push directly to `main`. Pull requests are optional. For a release, update the marketing version and increment the build number in Info.plist. Use a patch for a fix, a minor version for a feature and a major version for a breaking change. Version the extension separately and document any native messaging compatibility changes.
 
 ## Build once
 
-Start **Actions → GoldenEye Mac build → Run workflow** on **main**. The single on-demand job checks out that dispatch's commit and runs all stages without prompts. No push, PR or tag starts a build. A run on another branch cannot produce a candidate.
+The Mac job checks out the exact push SHA. For a public preview, start the tip commit subject with `release: ` followed by a short, public description. The subject goes into the notes. Ordinary pushes and **Run workflow** on main check the package without publishing. Tags and pull requests do not start this workflow. Avoid CI skip markers on release commits.
 
 | Automated stage | Required result |
 | --- | --- |
@@ -28,9 +28,9 @@ The Actions summary lists stage outcomes and coverage gaps. The artifact contain
 
 ## Distribution and recovery
 
-The workflow has read-only repository access. It creates no tags or GitHub Releases.
+The Mac job has read-only repository access. A separate GitHub-hosted Linux job gets contents write access only for preview pushes after a successful candidate. It never checks out source or runs the downloaded app.
 
-- **Preview** is a separate publication decision. Only a successful candidate job qualifies. If explicitly authorized, use a [GitHub prerelease](https://github.com/plomado/goldeneye/releases) such as `v0.2.1-rc.1` at the run’s exact source SHA. Attach that run’s unchanged DMG, checksum and BUILD.txt. Use NOTES.md as the body, including the ad hoc signing warning and coverage limits. Keep previews off Latest. The workflow does not check assets after publication.
+- **Preview** uses a unique `vVERSION-rc.RUN.ATTEMPT` tag at the tested SHA. The job validates the package hash and build record, stages the DMG, checksum and both reports on a draft, downloads and compares all four files, then publishes a prerelease off Latest. It checks the main SHA before staging and publication, verifies the published tag and compares downloads again. An older run is blocked if main has moved. A failed comparison before publication can leave a draft. A failure after publication can leave a public prerelease. Never reuse these tags or claim a successful delivery for a failed run.
 - **Stable** is unavailable until the pipeline automates Developer ID signing, notarization, Gatekeeper validation and integration checks for supported live behavior on the final signed package. A different image, including a re-signed one, needs its own run.
 
-For a regression, stop distributing the affected package and point users to the last compatible known-good version. If none exists, quit GoldenEye and disable its optional Chrome link. Revert or fix through a pull request, add a regression test and build a new version. Never replace an existing published image or move its tag.
+For a regression, stop distributing the affected package and point users to the last compatible known-good version. If none exists, quit GoldenEye and disable its optional Chrome link. Revert or fix on `main`, add a regression test and build a new version. Never replace an existing published image or move its tag.

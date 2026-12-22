@@ -40,7 +40,7 @@ To build the DMG, run `bash Scripts/dmg.sh`. This rebuilds the app, ad hoc signs
 
 ## Cloud candidates
 
-Start **Actions → GoldenEye Mac build → Run workflow** on main. The workflow automatically tests the Apple Silicon package, runs the mounted app’s synthetic WebKit checks and checks the uploaded files again after download. A missing GUI fails the run. The Actions summary reports outcomes and unverified behavior. The [release process](https://github.com/plomado/goldeneye/blob/main/RELEASING.md) requires no reviewer or manual verification. It produces development artifacts only.
+Push directly to `main` to start checks. A tip commit beginning with `release: ` also requests a public prerelease after the checks pass. **Actions → GoldenEye Mac build → Run workflow** on main runs checks only. The workflow automatically tests the Apple Silicon package, runs the mounted app’s synthetic WebKit checks and checks the uploaded files again after download. A missing GUI fails the run. The Actions summary reports outcomes and unverified behavior. The [release process](https://github.com/plomado/goldeneye/blob/main/RELEASING.md) requires no reviewer or manual verification. All builds are ad hoc signed previews. macOS may block them.
 
 ## Permissions and coverage
 

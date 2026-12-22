@@ -1,5 +1,7 @@
 name: GoldenEye Mac build
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,6 +14,10 @@ concurrency:
 jobs:
   candidate:
     if: github.ref == 'refs/heads/main'
+    outputs:
+      artifact: ${{ steps.record.outputs.artifact }}
+      tag: ${{ steps.record.outputs.tag }}
+      digest: ${{ steps.record.outputs.digest }}
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -25,7 +31,7 @@ jobs:
           - Real app and window focus, Accessibility permissions, Chrome registration and live tab or profile switching.
           - Spaces, full-screen apps, Stage Manager, multiple monitors and global shortcut conflicts.
           - VoiceOver, Skydive screenshot recognition, live latency and other OS or CPU configurations.
-          - Developer ID, notarization and Gatekeeper launch of a downloaded app, and any later release assets.
+          - Developer ID, notarization and Gatekeeper launch of a downloaded app, and launches of published downloads.
           EOF
 
       - id: checkout
@@ -127,15 +133,21 @@ jobs:
           shasum -a 256 -c "$CANDIDATE.dmg.sha256"
           cat "$CANDIDATE.dmg.sha256" >> BUILD.txt
           {
+            echo "artifact=$CANDIDATE"
+            echo "tag=v$VERSION-rc.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+            echo "digest=$(cut -d ' ' -f1 "$CANDIDATE.dmg.sha256")"
+          } >> "$GITHUB_OUTPUT"
+          {
             echo "## GoldenEye $VERSION · build $BUILD · Apple Silicon"
             echo
-            echo "Development candidate · ad hoc signed · no notarization"
+            echo "Apple Silicon preview · ad hoc signed · no notarization. macOS may block launch."
             echo
+            printf -- '- Change — %s\n' "$(git log -1 --format=%s | sed 's/^release: //')"
             echo "- [Source and changes]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) · $GITHUB_SHA"
             echo "- [Run and final download result]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT)"
             echo "- Passed before upload — offline tests, native relay, DMG structure, packaged files, arm64 architecture, ad hoc signatures and synthetic WebKit layout."
             echo "- SHA-256 — $(cut -d ' ' -f1 "$CANDIDATE.dmg.sha256")"
-            echo "- Only a successful run including the download comparison qualifies. A stored artifact alone is insufficient."
+            echo "- Only a successful candidate job including the download comparison qualifies. A stored artifact alone is insufficient."
             echo "- [Permissions and limitations]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md) · [Release policy and recovery]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/RELEASING.md)"
           } > NOTES.md
           tee -a BUILD.txt < "$RUNNER_TEMP/coverage.md" >> NOTES.md
@@ -196,3 +208,66 @@ jobs:
               cat "$RUNNER_TEMP/coverage.md"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  preview:
+    needs: candidate
+    if: >-
+      github.repository == 'plomado/goldeneye' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'push' &&
+      startsWith(github.event.head_commit.message, 'release: ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    env:
+      NAME: ${{ needs.candidate.outputs.artifact }}
+      TAG: ${{ needs.candidate.outputs.tag }}
+      EXPECTED: ${{ needs.candidate.outputs.digest }}
+    steps:
+      # No source checkout or execution of package contents in this job.
+      - name: Fetch the exact candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.candidate.outputs.artifact }}
+          path: candidate
+          digest-mismatch: error
+
+      - name: Require the original digest and four expected files
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$NAME" =~ ^GoldenEye-[0-9.]+-b[0-9]+-arm64-run[0-9]+-[0-9]+$ ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+\.[0-9]+$ ]]
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          cd candidate
+          test "$(find . -mindepth 1 | wc -l)" -eq 4
+          for f in "$NAME.dmg" "$NAME.dmg.sha256" BUILD.txt NOTES.md; do
+            test -s "$f" && test -f "$f" || exit 1
+            test ! -L "$f"
+          done
+          echo "$EXPECTED  $NAME.dmg" | sha256sum -c -
+          sha256sum "$NAME.dmg" | cmp - "$NAME.dmg.sha256"
+          grep -Fxq "Source $GITHUB_SHA" BUILD.txt
+
+      - name: Stage, compare and publish an Apple Silicon prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test -z "$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')"
+          cd candidate
+          gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "GoldenEye $TAG · Apple Silicon preview" --notes-file NOTES.md \
+            "$NAME.dmg" "$NAME.dmg.sha256" BUILD.txt NOTES.md
+          gh release download "$TAG" --dir ../staged
+          diff -r . ../staged
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh release edit "$TAG" --draft=false --prerelease --latest=false --target "$GITHUB_SHA"
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release download "$TAG" --dir ../published
+          diff -r . ../published
+          echo "Published and compared all four assets at $GITHUB_SERVER_URL/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

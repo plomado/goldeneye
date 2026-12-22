@@ -48,7 +48,7 @@ func ownState() -> JSON {
     return ["active":app.isActive, "front":front(),
             "key":windows.firstIndex(where:{$0.isKeyWindow}) ?? -1,
             "main":windows.firstIndex(where:{$0.isMainWindow}) ?? -1,
-            "mini":windows.map{$0.isMiniaturized},
+            "mini":windows.map{$0.isMiniaturized},"renamed":windows.map{$0.title=="Untitled"},
             "onSpace":w.isOnActiveSpace, "visible":w.occlusionState.contains(.visible),
             "full":w.styleMask.contains(.fullScreen), "entered":entered, "exited":exited]
 }
@@ -85,10 +85,10 @@ func panelState(_ pid:Int32) -> JSON {
 func clickEye(_ pid:Int32) -> Bool {
     guard demo(pid), CGPreflightPostEventAccess(),
           let (id,rect) = panels(pid).first(where:{abs($0.1.width-52)<1 && abs($0.1.height-56)<1}) else { return false }
-    return click(id,CGPoint(x:rect.midX,y:rect.midY))
+    return click(pid,id,CGPoint(x:rect.midX,y:rect.midY))
 }
 
-func click(_ id:CGWindowID,_ point:CGPoint) -> Bool {
+func click(_ pid:Int32,_ id:CGWindowID,_ point:CGPoint) -> Bool {
     // Refuse to click through an overlay into anything else.
     let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [JSON] ?? []
     let hit = rows.first { row in
@@ -96,7 +96,17 @@ func click(_ id:CGWindowID,_ point:CGPoint) -> Bool {
               let r = CGRect(dictionaryRepresentation:b as CFDictionary) else {return false}
         return r.contains(point)
     }
-    guard hit?[kCGWindowNumber as String] as? UInt32 == id,
+    // A transparent system overlay can cover the point without receiving
+    // pointer events. Prefer the actual AX hit-test owner when available.
+    if AXIsProcessTrusted() {
+        var element:AXUIElement?
+        var owner:pid_t = 0
+        let result = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),
+                                                     Float(point.x),Float(point.y),&element)
+        guard result == .success, let target = element,
+              AXUIElementGetPid(target,&owner) == .success, owner == pid else {return false}
+    } else if hit?[kCGWindowNumber as String] as? UInt32 != id {return false}
+    guard demo(pid),
           let down = CGEvent(mouseEventSource:nil,mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),
           let up = CGEvent(mouseEventSource:nil,mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left) else { return false }
     down.post(tap:.cghidEventTap)
@@ -132,7 +142,7 @@ func click(_ id:CGWindowID,_ point:CGPoint) -> Bool {
            panels(pid).contains(where:{$0.0 == id && $0.1 == rect}) {
             let box = word.boundingBox
             let target = CGPoint(x:rect.minX + rect.width * box.midX, y:rect.maxY - rect.height * box.midY)
-            if rect.contains(target) { sent = click(id,target) }
+            if rect.contains(target) { sent = click(pid,id,target) }
         }
         return ["available":true,"matched":allowed.filter{text.contains($0)},"sent":sent]
     } catch {return ["available":false]}
@@ -147,11 +157,14 @@ func dispatch(_ m:JSON) {
         guard windows.indices.contains(i) else {return reply(["error":"index"])}
         switch cmd {
         case "front":
-            _ = app.activate(ignoringOtherApps:true)
+            app.activate(ignoringOtherApps:true)
             windows[i].makeKeyAndOrderFront(nil)
         case "rename": windows[i].title = "Untitled"
         case "minimize": windows[i].miniaturize(nil)
         case "close": windows[i].close()
+        case "single":
+            for other in windows.dropFirst() where other.isVisible || other.isMiniaturized { other.close() }
+            windows[0].makeKeyAndOrderFront(nil)
         case "fullscreen": windows[0].toggleFullScreen(nil)
         case "state": break
         default: return reply(["error":"unknown fixture operation"])

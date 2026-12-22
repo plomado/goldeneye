@@ -1,6 +1,6 @@
 # GoldenEye hosted Mac integration
 
-Prepared against [4caace9](https://github.com/plomado/goldeneye/commit/4caace9cf1242e6f2b7bae0011b7aba0b71ba125). This is an unrun source proposal. No new Mac result exists. Historical results in VERIFY.md do not qualify this harness. The workflow file in this archive differs from the one currently on GitHub.
+Initially prepared against [4caace9](https://github.com/plomado/goldeneye/commit/4caace9cf1242e6f2b7bae0011b7aba0b71ba125). Use the job summary and integration artifact from the exact commit under test. Historical results in VERIFY.md do not qualify this harness.
 
 ## What a passing result establishes
 
@@ -14,9 +14,9 @@ Prepared against [4caace9](https://github.com/plomado/goldeneye/commit/4caace9cf
 
 The executable in the DMG is never patched or re-signed. The test probe is assembled separately under /tmp and is never staged in the DMG. It does not run GoldenEye’s live menu, its live WebKit-to-Swift request path, or its strict single-`com.google.Chrome` resolver. The real browser test accepts its own CfT PID only. It cannot establish that Chrome Stable or the normal user registration path works. The test’s DevTools control channel is private to this disposable browser. GoldenEye and Skydive receive no new API.
 
-## Exact first run after authorization
+## Original adoption procedure (already applied)
 
-No commands in this section have been run for this proposal. Do not execute the harness on a workstation. Its guards require the GitHub-hosted macOS job, repository plomado/goldeneye and refs/heads/main. Never emulate those variables locally.
+The one-time instructions below document the original baseline. Do not reapply the archive over a newer revision. Do not execute the harness on a workstation. Its guards require the GitHub-hosted macOS job, repository plomado/goldeneye and refs/heads/main. Never emulate those variables locally.
 
 1. Start from a clean clone of `plomado/goldeneye` on `main`. The commands below assume the source ZIP is in the parent directory. They fail on a different revision or local edits. If the repository has advanced, reconcile changes to the workflow and release policy before proceeding.
 2. Apply only the integration files. The ordinary commit subject is deliberate. A push with a subject starting with `release: ` requests publication in this repository.
@@ -44,7 +44,7 @@ revision="$(git rev-parse HEAD)"
 git push origin HEAD:main
 ```
 
-The above commands are for later authorized adoption only. No code execution on a personal Mac is needed. For an already-adopted revision, `gh workflow run macos.yml --ref main --repo plomado/goldeneye` requests one check-only run instead of a push. Workflow dispatch cannot publish. No new repository settings or secrets are needed.
+No code execution on a personal Mac is needed. For an already-adopted revision, `gh workflow run macos.yml --ref main --repo plomado/goldeneye` requests one check-only run instead of a push. Workflow dispatch cannot publish. No new repository settings or secrets are needed.
 
 ### Commands on the disposable runner
 
@@ -117,12 +117,14 @@ The browser process is started with the following arguments by chrome.mjs. They 
 --user-data-dir=<private-root>/browser
 --no-first-run
 --no-default-browser-check
+--enable-automation
+--use-mock-keychain
 --load-extension=<private-root>/Chrome
 --remote-debugging-pipe
 about:blank
 ```
 
-Fixture setup creates three windows with nine synthetic pages named Dashboard. A startup blank page may also exist. Twenty switches verify both the native result and independent page focus twice, compare tab identities and unrelated selections and check for newly created or destroyed page targets. Other cases exercise reordering, minimization, changes to the URL and parent window, closure and relay disconnect. The observer is attached to the service worker, which can affect its lifetime. No suspended-worker recovery or real profile compatibility claim follows.
+The test launch requests an isolated mock keychain for CfT only, with no changes to system permissions or saved credentials. The first native snapshot must arrive before the observer attaches to the extension. Fixture setup creates three windows with nine synthetic pages named Dashboard. A startup blank page may also exist. Twenty switches verify both the native result and independent page focus twice, compare tab identities and unrelated selections and check for newly created or destroyed page targets. Other cases exercise reordering, minimization, changes to the URL and parent window, closure and relay disconnect. The observer is attached to the service worker, which can affect its lifetime. No suspended-worker recovery or real profile compatibility claim follows.
 
 ## Reporting and release policy
 

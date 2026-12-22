@@ -77,9 +77,21 @@ async function apps(){
       const ids=[0,1,2].map(i=>entry(editor,fresh).windows.find(w=>w.title==='Editor-'+i)?.id);
       check(ids.every(Boolean)&&new Set(ids).size===3,'distinct AX identifiers missing');
       for(const index of [1,2])await editor.ask('rename',{index});
+      await until(()=>state(editor),s=>s.renamed[1]&&s.renamed[2],'fixture itself did not rename both windows');
+      await until(scan,rows=>ids.slice(1).every(id=>entry(editor,rows)?.windows.some(w=>
+        w.id===id&&w.title==='Untitled')),'rename alone lost AX identity');
+      // Do not rescan while the Dock is animating a window out of the AX list.
+      await fixtureFront(editor,2);
       await editor.ask('minimize',{index:2});
-      await until(scan,rows=>ids.slice(1).every((id,i)=>entry(editor,rows)?.windows.some(w=>
-        w.id===id&&w.title==='Untitled'&&w.minimized===(i===1))),'rename or minimized identity mismatch');
+      await until(()=>state(editor),s=>s.mini[2]&&!s.mini[1],'fixture itself did not minimize window 2');
+      await sleep(700);
+      const snapshot=entry(editor,await scan())?.windows||[];
+      for(const [i,id] of ids.entries()){
+        const w=snapshot.find(w=>w.id===id);
+        check(w,'AX identity missing after minimize at index '+i+' (count '+snapshot.length+')');
+        if(i!==0)check(w.title==='Untitled','AX title changed during minimize at index '+i);
+        check(w.minimized===(i===2),'AX minimized flag disagrees at index '+i);
+      }
       await fixtureFront(notes);
       const samples=[];
       for(let i=0;i<20;i++){
@@ -127,6 +139,17 @@ async function visual(label,available){
   return clicked;
 }
 async function desktopCases(){
+  // Application activation does not specify a window. Leave only one window per
+  // app so a second, non-full-screen Notes window cannot satisfy activation.
+  const separate=await scenario('Spaces · fixture ownership',false,async()=>{
+    for(const p of [editor,notes]){
+      await p.ask('single');
+      await fixtureFront(p);
+    }
+    if(caps.ax)await until(scan,rows=>[notes,editor].every(p=>entry(p,rows)?.windows.length===1),
+      'Space fixtures must each own exactly one AX window');
+    return 'One window per destination process';
+  });
   await fixtureFront(notes);
   const demoReady=await scenario('Packaged demo · geometry',false,openDemo);
   if(wants('fullscreen','spaces')){
@@ -154,7 +177,9 @@ async function desktopCases(){
         return 'On-screen window list and edge position only. Clickability measured separately';
       });
       if(wants('spaces'))await scenario('Spaces · desktop to native full screen and back',false,async()=>{
+        if(!separate)unknown('ambiguous window ownership');
         if(!full)unknown('no full-screen fixture');
+        await sleep(600);
         const elsewhere=await state(editor);
         if((await front()).spaces<=initial.spaces || elsewhere.onSpace)
           unsupported('no observed distinct Space with an off-Space editor');
@@ -170,7 +195,14 @@ async function desktopCases(){
                (await front()).spaces>count){reached=true;break;}
             await sleep(110);
           }while(performance.now()<end);
-          check(result.ok&&result.front===destination.pid&&reached,'no verified bidirectional Space switch');
+          const direction=destination===editor?'to desktop':'to full screen';
+          check(result.ok&&result.front===destination.pid,'no verified foreground activation '+direction);
+          if(!reached){
+            const final=await state(destination);
+            check(false,'Space switch '+direction+' incomplete (active '+active(final,destination)+
+              ', onSpace '+final.onSpace+', visible '+final.visible+', otherSpace '+(await state(other)).onSpace+
+              ', notifications '+((await front()).spaces-count)+')');
+          }
           check((await state(notes)).full,'full-screen Space was lost during switching');
           if(demoReady)check((await panel()).anchored,'demo eye lost during Space switch');
         }

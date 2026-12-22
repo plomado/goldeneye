@@ -32,10 +32,13 @@ function pipe(child,event){
     let timer;
     try{
       return await new Promise((resolve,reject)=>{
-        timer=setTimeout(()=>reject(new Error('CDP timeout')),10000);
+        timer=setTimeout(()=>reject(new Error('CDP timeout')),25000);
         jobs.set(id,{resolve,reject});
         child.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
       });
+    }catch(error){
+      check(false,method+' failed at '+(context.browserStage||'startup')+
+        (error.message==='CDP timeout'?' (timed out)':closed?' (pipe closed)':' (protocol error)'));
     }finally{jobs.delete(id);clearTimeout(timer);}
   };
 }
@@ -56,12 +59,13 @@ export async function browserSuite(probe,origin){
   const attach=async targetId=>(await call('Target.attachToTarget',{targetId,flatten:true})).sessionId;
   async function evaluate(session,expression){
     const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},session);
-    check(!r.exceptionDetails,'browser fixture evaluation failed');
+    check(!r.exceptionDetails,'browser fixture evaluation failed at '+context.browserStage);
     return r.result.value;
   }
   // Fixture setup never calls GoldenEye's select/verify methods. In addition to CDP
   // document observations, sample the browser tab strip directly for occluded windows.
   const mutate=expression=>evaluate(worker,'(async()=>{'+expression+'})()');
+  function stage(label){ context.browserStage=label;console.log('CfT stage',label); }
   const tabStrip=()=>evaluate(worker,
     'chrome.tabs.query({}).then(ts=>ts.map(t=>[t.windowId,t.id,t.index,t.active]).sort((a,b)=>a[1]-b[1]))');
   const listing=async()=>(await call('Target.getTargets')).targetInfos;
@@ -135,7 +139,9 @@ export async function browserSuite(probe,origin){
       }),{flag:'wx',mode:0o600});
       await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
       base='http://127.0.0.1:'+server.address().port+'/ge/';
+      stage('disposable browser launch');
       child=launch(exe,['--user-data-dir='+data,'--no-first-run','--no-default-browser-check',
+        '--enable-automation','--use-mock-keychain',
         '--load-extension='+root+'/Chrome','--remote-debugging-pipe','about:blank'],
         ['ignore','ignore','ignore','pipe','pipe']);
       const tracked=new Set();
@@ -148,15 +154,26 @@ export async function browserSuite(probe,origin){
       });
       await call('Target.setDiscoverTargets',{discover:true});
       context.browser=(await call('Browser.getVersion')).product;
+      stage('first native snapshot');
+      await until(async()=>(await probe.ask('profiles')).profiles.length,n=>n===1,
+        'no initial extension-to-helper handshake',18000);
+      stage('worker attachment');
       const workerURL='chrome-extension://'+ext+'/worker.js';
       const workers=await until(listing,list=>list.some(t=>t.type==='service_worker'&&t.url===workerURL),
         'bundled extension worker did not load',15000);
       worker=await attach(workers.find(t=>t.type==='service_worker'&&t.url===workerURL).targetId);
-      await mutate('for(const k of ["a","b","c"]) await chrome.windows.create({focused:true,url:[0,1,2].map(i=>'+JSON.stringify(base)+'+k+i)});return true;');
+      await call('Runtime.enable',{},worker);
+      for(const k of ['a','b','c']){
+        stage('window '+k);
+        const urls=[0,1,2].map(i=>base+k+i);
+        await mutate('await chrome.windows.create({focused:true,url:'+JSON.stringify(urls)+'});return true;');
+      }
+      stage('native route inventory');
       await probe.ask('refresh');
       const routes=await until(getRoutes,m=>m.size===9,'no complete protocol-2 snapshot from packaged helper',18000);
       for(const [k,t] of routes)targets.set(k,t);
       check(new Set([...routes.values()].map(t=>t.window)).size===3,'expected three fixture windows');
+      stage('independent page observations');
       const all=await listing();
       for(const key of routes.keys()){
         const id=all.find(t=>t.type==='page'&&t.url===base+key)?.targetId;
@@ -171,6 +188,7 @@ export async function browserSuite(probe,origin){
     const needed=()=>{if(!ready)unknown('browser setup incomplete');};
     const switched=await scenario('CfT · real tab and window focus',true,async()=>{
       needed();
+      stage('20 tab switches');
       await origin();
       await probe.ask('refresh');
       const samples=[];
@@ -179,6 +197,7 @@ export async function browserSuite(probe,origin){
     });
     await scenario('CfT · reorder and minimize',true,async()=>{
       needed();if(!switched)unknown('focus baseline failed');
+      stage('reorder and minimize');
       const t=targets.get('a1');
       check((await tabStrip()).some(([w,id,i])=>w===t.window&&id===t.tab&&i!==0),'reorder would be a no-op');
       await mutate('await chrome.tabs.move('+t.tab+',{index:0});await chrome.windows.update('+t.window+',{state:"minimized"});return true;');
@@ -191,6 +210,7 @@ export async function browserSuite(probe,origin){
     });
     await scenario('CfT · same-window full-screen tab switch',false,async()=>{
       needed();if(!switched)unknown('focus baseline failed');
+      stage('browser full screen');
       const w=targets.get('a0').window;
       const bounds=async()=>(await call('Browser.getWindowForTarget',{targetId:pages.get('a0').id})).bounds.windowState;
       const set=state=>mutate('await chrome.windows.update('+w+',{state:'+JSON.stringify(state)+'});return true;');
@@ -218,6 +238,7 @@ export async function browserSuite(probe,origin){
     });
     await scenario('CfT · changed, moved and closed targets',true,async()=>{
       needed();if(!switched)unknown('focus baseline failed');
+      stage('stale target checks');
       await switchTo('a0');
       const b=targets.get('b1'),c=targets.get('c1'),d=targets.get('b2');
       await mutate('await chrome.tabs.update('+b.tab+',{url:'+JSON.stringify(base+'changed')+'});return true;');
@@ -240,6 +261,7 @@ export async function browserSuite(probe,origin){
     });
     await scenario('CfT · disconnect',true,async()=>{
       needed();
+      stage('disconnect');
       await call('Browser.close').catch(()=>{});
       await until(async()=>childrenExited(child),Boolean,'browser did not exit',6000);
       await until(async()=>(await probe.ask('profiles')).profiles.length,n=>n===0,'native profile remained connected',4500);

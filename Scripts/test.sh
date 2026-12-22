@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 for f in Rail/*.js Chrome/*.js; do node --check "$f"; done
-node --test Tests/*.test.js
+node --test --test-reporter=tap Tests/*.test.js
 base="${TMPDIR:-/tmp}"
 # Keep the synthetic HOME short enough for Darwin's sockaddr_un.
 if [[ "$(uname -s)" == Darwin ]]; then base=/tmp; fi

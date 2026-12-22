@@ -1,22 +1,14 @@
 ## Change
 
-What problem does this solve? Link the issue if there is one.
+What changes for Skydive or the build? Link the issue if applicable.
 
-## Acceptance
+## Impact
 
-What should Skydive see or what should the release owner be able to verify?
+Describe any permission, data, Chrome compatibility or upgrade changes and how to undo them.
 
-- Checks performed, evidence and anything skipped
-- Impact on access, data, Chrome compatibility and upgrades
-- How to undo the change
+## Automated coverage
 
-<!-- Delete this section for ordinary changes. Never paste private desktop data into a public PR. -->
-## Release preparation
+Link relevant tests or a run if available. Identify missing coverage without including private work.
 
-Follow [RELEASING.md](https://github.com/plomado/goldeneye/blob/main/RELEASING.md).
-
-- Owner, version and build number
-- One sentence for the release notes
-- [ ] Second review obtained if this changes permissions, signing or a workflow
-
-After merge, record the approved commit, Actions run, checksum, Mac acceptance results and publish or hold decision in a comment here.
+<!-- For version changes, include the version, build number and a one-line release note. -->
+[Release process](https://github.com/plomado/goldeneye/blob/main/RELEASING.md)

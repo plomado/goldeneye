@@ -16,6 +16,7 @@ The Mac job checks out the exact push SHA. For a public preview, start the tip c
 | Offline tests | Syntax checks, nonempty Node suite with zero failures, cancellations, skips or TODOs, C checks and an explicit native relay round trip pass. |
 | Package | Build once, sign ad hoc, verify the image and mount it read-only. Check both executables, architectures, signatures, metadata, rail, extension and support files. |
 | Fixture UI | Run the mounted executable with `--check-ui`. Require a successful exit and an explicit WebKit layout pass. Missing GUI, timeout or missing evidence fails the job. |
+| Hosted Mac integration | Run [the separate probe](MAC-INTEGRATION.md). All nine required cases must pass and any observed failure blocks delivery. The summary distinguishes unsupported or unverified capabilities from demonstrated behavior. |
 | Transfer | Record SHA-256, upload, download the same run's artifact, enforce the archive digest, compare all files byte for byte and recheck the DMG checksum. |
 
 The Actions summary lists stage outcomes and coverage gaps. The artifact contains the versioned DMG, its checksum, BUILD.txt and NOTES.md. The workflow requests 14 days of retention. Public repository artifacts may be accessible to others. Keep real work, private profiles and signing credentials out of fixtures.
@@ -24,7 +25,7 @@ The Actions summary lists stage outcomes and coverage gaps. The artifact contain
 
 - **Success** qualifies that exact package as a development candidate only. The artifact records pre-upload results. The linked Actions run records the final transfer checks.
 - **Failure, cancellation or a skipped job** yields no qualified candidate. GitHub may retain an upload that failed a later check. Never promote it. Fix the failure and start a new attempt. Each attempt gets a distinct name.
-- **Outside coverage** stays unverified. [VERIFY.md](VERIFY.md) explains the limits of simulations and lists missing live coverage. There is no manual fallback or waiver.
+- **Outside coverage** stays unverified. [VERIFY.md](VERIFY.md) describes the baseline suite. The [integration report](MAC-INTEGRATION.md) extends that evidence only for the tested processes, revision and runner. There is no manual fallback or waiver.
 
 ## Distribution and recovery
 

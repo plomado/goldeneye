@@ -22,7 +22,7 @@ jobs:
       tag: ${{ steps.record.outputs.tag }}
       digest: ${{ steps.record.outputs.digest }}
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Declare coverage limits
         shell: bash
@@ -31,8 +31,8 @@ jobs:
 
           ### Unverified by this run
 
-          - Real app and window focus, Accessibility permissions, Chrome registration and live tab or profile switching.
-          - Spaces, full-screen apps, Stage Manager, multiple monitors and global shortcut conflicts.
+          - Production live routing, Chrome Stable registration and multiple real profiles. See separate probe results below.
+          - Two ordinary desktop Spaces, Stage Manager, physical monitors and global shortcut conflicts.
           - VoiceOver, Skydive screenshot recognition, live latency and other OS or CPU configurations.
           - Developer ID, notarization and Gatekeeper launch of a downloaded app, and launches of published downloads.
           EOF
@@ -125,6 +125,44 @@ jobs:
           hdiutil detach "$mount"
           trap - EXIT
 
+      - name: Exercise isolated AppKit, browser and desktop integration
+        id: integration
+        timeout-minutes: 7
+        shell: bash
+        env:
+          GE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          bash Scripts/integration-mac.sh all
+          test -s "$RUNNER_TEMP/ge-integration/summary.md"
+          test -s "$RUNNER_TEMP/ge-integration/results.json"
+          jq -e '
+            .complete == true and .context.mode == "all" and
+            .context.revision == env.GITHUB_SHA and
+            (.status == "PARTIAL" or .status == "PASSED") and
+            all(.rows[]; .status != "FAIL" and (.required == false or .status == "PASS")) and
+            (([
+              "Preflight · hosted GUI", "AppKit · fixture ownership",
+              "AppKit · foreground switching", "AX · permission boundary",
+              "CfT · extension and native relay", "CfT · real tab and window focus",
+              "CfT · reorder and minimize", "CfT · changed, moved and closed targets",
+              "CfT · disconnect"
+            ] - [.rows[] | select(.required and .status == "PASS") | .name]) | length) == 0
+          ' "$RUNNER_TEMP/ge-integration/results.json" >/dev/null
+          echo >> "$RUNNER_TEMP/coverage.md"
+          cat "$RUNNER_TEMP/ge-integration/summary.md" >> "$RUNNER_TEMP/coverage.md"
+
+      - name: Save separate integration evidence even after failures
+        if: always() && steps.integration.outcome != 'skipped'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: GoldenEye-integration-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ge-integration/summary.md
+            ${{ runner.temp }}/ge-integration/results.json
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Record the exact package and coverage
         id: record
         shell: bash
@@ -212,6 +250,7 @@ jobs:
             echo "| Offline suite and relay | ${{ steps.tests.outcome }} |"
             echo "| Build and image verification | ${{ steps.build.outcome }} |"
             echo "| Mounted package and synthetic WebKit | ${{ steps.package.outcome }} |"
+            echo "| Hosted Mac integration | ${{ steps.integration.outcome }} |"
             echo "| Checksum and build record | ${{ steps.record.outcome }} |"
             echo "| Upload | ${{ steps.upload.outcome }} |"
             echo "| Download and archive digest | ${{ steps.download.outcome }} |"
@@ -221,6 +260,9 @@ jobs:
               cat dist/NOTES.md
             else
               cat "$RUNNER_TEMP/coverage.md"
+              if [[ "${{ steps.integration.outcome }}" != success && -s "$RUNNER_TEMP/ge-integration/summary.md" ]]; then
+                cat "$RUNNER_TEMP/ge-integration/summary.md"
+              fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
